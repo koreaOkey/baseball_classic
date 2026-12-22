@@ -43,13 +43,16 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.basehaptic.mobile.auth.AuthManager
 import com.basehaptic.mobile.auth.AuthState
 import com.basehaptic.mobile.auth.SupabaseClientProvider
 import io.github.jan.supabase.auth.handleDeeplinks
+import com.basehaptic.mobile.chat.ChatAvailability
 import com.basehaptic.mobile.data.BackendGamesRepository
 import com.basehaptic.mobile.data.LiveViewSessionRegistrar
 import com.basehaptic.mobile.data.LiveScoreAdLedger
@@ -96,7 +99,6 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.withContext
 
 private const val REQUEST_CODE_IN_APP_UPDATE = 9001
-private const val SHOW_COMMUNITY_TAB = false
 private const val SHOW_STORE_TAB = true
 private const val SHOW_MY_TEAM_TAB = false
 private const val DEBUG_FORCE_EMPTY_HOME_GAMES_FOR_UPDATE_QA = false
@@ -647,6 +649,10 @@ fun BaseHapticApp(
     var todayGamesSnapshot by remember(selectedTeam) { mutableStateOf<List<Game>>(emptyList()) }
     var todayGamesLoadedDate by remember(selectedTeam) { mutableStateOf<LocalDate?>(null) }
     var todayGamesReloadToken by remember(selectedTeam) { mutableStateOf(0) }
+    // 담타존: 방 목록 응답이 있을 때만(서버에서 켜져 있을 때만) 커뮤니티 탭과 라이브 상세 버튼을 그린다.
+    val chatRooms by ChatAvailability.rooms.collectAsState()
+    var chatEntryGameId by rememberSaveable { mutableStateOf<String?>(null) }
+    var chatRoomOpen by remember { mutableStateOf(false) }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -1219,6 +1225,28 @@ fun BaseHapticApp(
         NotificationIntentBus.consume()
     }
 
+    // 담타존 켜짐 여부: 앱이 화면에 올라올 때 일반 조회 한 번(5분 안에 받은 값이 있으면 건너뜀).
+    // 연결은 만들지 않는다. 주기 조회는 커뮤니티 탭이 보일 때만 그 화면이 한다.
+    LaunchedEffect(lifecycleOwner, selectedTeam, showOnboarding) {
+        if (showOnboarding) return@LaunchedEffect
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            ChatAvailability.refreshIfStale(selectedTeam, maxAgeMs = 5 * 60 * 1000L)
+        }
+    }
+    // 라이브 상세에 들어올 때 버튼을 그릴지 정하려고 1분 넘은 값이면 한 번 다시 받는다.
+    LaunchedEffect(currentView, selectedTeam) {
+        if (currentView == Screen.LiveGame) {
+            ChatAvailability.refreshIfStale(selectedTeam, maxAgeMs = 60 * 1000L)
+        }
+    }
+    // 보고 있는 중에 꺼지면 탭이 사라지므로 이전 화면으로 돌려보낸다.
+    LaunchedEffect(chatRooms == null, currentView) {
+        if (chatRooms == null && currentView == Screen.Community) {
+            chatEntryGameId = null
+            navigateBack()
+        }
+    }
+
     if (showOnboarding) {
         OnboardingScreen(
             onComplete = { team, style ->
@@ -1234,9 +1262,11 @@ fun BaseHapticApp(
     } else {
         Scaffold(
             bottomBar = {
-                if (currentView != Screen.LiveGame && currentView != Screen.WatchTest) {
+                val inChatRoom = currentView == Screen.Community && chatRoomOpen
+                if (currentView != Screen.LiveGame && currentView != Screen.WatchTest && !inChatRoom) {
                     BottomNavigationBar(
                         currentView = currentView,
+                        communityTabTitle = chatRooms?.title,
                         onNavigate = { navigateTo(it) }
                     )
                 }
@@ -1285,10 +1315,20 @@ fun BaseHapticApp(
                         gameId = selectedGameId,
                         syncedGameId = syncedGameId,
                         onSetSyncedGame = { next -> syncedGameId = next },
-                        onBack = { navigateBack() }
+                        onBack = { navigateBack() },
+                        // 방이 열려 있는 경기에서만 담타존 버튼을 그린다(시작 전·닫힘이면 없음).
+                        showChatButton = chatRooms?.game(selectedGameId)?.state == "open",
+                        onOpenChat = {
+                            chatEntryGameId = selectedGameId
+                            navigateTo(Screen.Community)
+                        }
                     )
                     Screen.Community -> CommunityScreen(
-                        selectedTeam = selectedTeam
+                        selectedTeam = selectedTeam,
+                        entryGameId = chatEntryGameId,
+                        onEntryConsumed = { chatEntryGameId = null },
+                        onExit = { navigateBack() },
+                        onRoomOpenChanged = { open -> chatRoomOpen = open }
                     )
                     Screen.Store -> ThemeStoreScreen(
                         activeTheme = activeTheme,
@@ -1723,6 +1763,7 @@ private suspend fun hydrateMissingGameWeather(
 @Composable
 fun BottomNavigationBar(
     currentView: Screen,
+    communityTabTitle: String? = null,
     onNavigate: (Screen) -> Unit
 ) {
     val teamTheme = LocalTeamTheme.current
@@ -1740,10 +1781,11 @@ fun BottomNavigationBar(
             activeColor = teamTheme.navIndicator
         )
 
-        if (SHOW_COMMUNITY_TAB) {
+        // 담타존이 켜져 있을 때만 탭을 그린다. 제목은 서버가 준 "〈응원팀〉 단톡방".
+        if (communityTabTitle != null) {
             BottomNavItem(
                 icon = Icons.Default.Message,
-                label = "커뮤니티",
+                label = communityTabTitle,
                 selected = currentView == Screen.Community,
                 onClick = { onNavigate(Screen.Community) },
                 activeColor = teamTheme.navIndicator
@@ -1800,7 +1842,9 @@ fun RowScope.BottomNavItem(
         label = {
             Text(
                 text = label,
-                style = AppFont.tinyBold
+                style = AppFont.tinyBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         },
         selected = selected,

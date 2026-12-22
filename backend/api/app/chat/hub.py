@@ -10,7 +10,7 @@
   h  : 최근 60초 빠른 문구 횟수   u : 인원수
   g  : 점수 한 줄 {hs, as, in, st}
   st : 방 상태(open | readonly)   hd : 가려진 글 아이디   qp : 빠른 문구 목록
-  w  : 이 연결이 쓸 수 있는지(첫 프레임만)
+  w  : 이 연결이 쓸 수 있는지(첫 프레임만)   me : 내 발신자 표식(첫 프레임만, 내 글 구분용)
 """
 from __future__ import annotations
 
@@ -169,8 +169,11 @@ class ChatHub:
 
     # ---- 프레임 ----
 
-    def first_frame(self, room: Room, *, recent: list[dict[str, Any]], can_write: bool, hidden: list[str]) -> dict[str, Any]:
+    def first_frame(
+        self, room: Room, *, recent: list[dict[str, Any]], can_write: bool, hidden: list[str], me: str = ""
+    ) -> dict[str, Any]:
         return {
+            "me": me,
             "t": "i",
             "m": recent,
             "h": room.sigh_count(),

@@ -424,6 +424,11 @@ struct ContentView: View {
     @State private var gameStreamTask: Task<Void, Never>?
     @State private var liveActivityStreamTask: Task<Void, Never>?
     @StateObject private var rewardedAdManager = RewardedAdManager.shared
+    // 담타존: 방 목록 응답이 켜짐일 때만 커뮤니티 탭을 그린다. 실시간 연결은 채팅 화면이 만든다.
+    @ObservedObject private var chatAvailability = ChatAvailability.shared
+    /// 라이브 경기 상세의 담타존 버튼으로 넘어갈 때 바로 열 경기
+    @State private var chatEntryGameId: String?
+    @State private var isChatRoomOpen = false
 
     private var gamesForHome: [Game] {
         return todayGames
@@ -501,6 +506,8 @@ struct ContentView: View {
                 navigateTo(.home)
             }
             let team = selectedTeam
+            // 담타존의 닫힌 방에서 넘어오면 진입 경로를 따로 남긴다. 기본은 패배 푸시.
+            let entrySource = (notification.userInfo?["entry_source"] as? String) ?? "loss_push"
             Task {
                 let repo = BackendGamesRepository.shared
                 async let regretTask = repo.fetchVentingRegretTop5(gameId: gameId)
@@ -531,7 +538,7 @@ struct ContentView: View {
                 }
                 guard let context else { return }
                 await MainActor.run {
-                    ventingDeepLinkRequest = VentingLiveRequest(context: context, entrySource: "loss_push")
+                    ventingDeepLinkRequest = VentingLiveRequest(context: context, entrySource: entrySource)
                 }
             }
         }
@@ -754,7 +761,28 @@ struct ContentView: View {
                     LiveGameScreen(
                         activeTheme: nil,
                         gameId: selectedGameId,
-                        onBack: { navigateBack() }
+                        onBack: { navigateBack() },
+                        onOpenChat: { gameId in
+                            chatEntryGameId = gameId
+                            navigateTo(.community)
+                        }
+                    )
+                case .community:
+                    CommunityScreen(
+                        selectedTeam: selectedTeam,
+                        entryGameId: chatEntryGameId,
+                        onExitEntry: {
+                            chatEntryGameId = nil
+                            navigateBack()
+                        },
+                        onOpenVenting: { gameId in
+                            NotificationCenter.default.post(
+                                name: .openVentingRequested,
+                                object: nil,
+                                userInfo: ["game_id": gameId, "entry_source": "chat_closed"]
+                            )
+                        },
+                        isRoomOpen: $isChatRoomOpen
                     )
                 case .watchTest:
                     WatchTestScreen(
@@ -873,17 +901,31 @@ struct ContentView: View {
                             dismissPendingCheckin()
                         }
                     )
-                default:
-                    Text("준비 중")
-                        .foregroundColor(.white)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(AppColors.gray950)
                 }
             }
 
             // Bottom navigation
-            if currentView != .liveGame && currentView != .watchTest {
+            if currentView != .liveGame && currentView != .watchTest
+                && !(currentView == .community && isChatRoomOpen) {
                 bottomNavigationBar
+            }
+        }
+        // 담타존 켜짐 여부는 일반 조회 한 번으로 확인한다 (앱 시작·응원팀 변경·앱 복귀 시). 연결은 만들지 않는다.
+        .task(id: selectedTeam) {
+            await ChatAvailability.shared.refresh(team: selectedTeam)
+        }
+        .onChange(of: mainScenePhase) { _, newPhase in
+            guard newPhase == .active else { return }
+            Task { await ChatAvailability.shared.refreshIfEnabledAndStale(team: selectedTeam, maxAge: 300) }
+        }
+        .onChange(of: chatAvailability.tabTitle) { _, title in
+            // 담타존이 꺼지면 탭이 사라진다. 커뮤니티 화면을 보고 있었다면 홈으로 돌린다.
+            guard title == nil else { return }
+            navigationHistory.removeAll { $0 == .community }
+            if currentView == .community {
+                chatEntryGameId = nil
+                isChatRoomOpen = false
+                currentView = .home
             }
         }
         .alert("워치로 보시겠습니까?", isPresented: $showWatchSyncDialog) {
@@ -962,6 +1004,12 @@ struct ContentView: View {
         HStack(spacing: 0) {
             BottomNavItem(icon: "house.fill", label: "홈", isSelected: currentView == .home) {
                 navigateTo(.home)
+            }
+            if let chatTabTitle = chatAvailability.tabTitle {
+                BottomNavItem(icon: "bubble.left.and.bubble.right.fill", label: chatTabTitle, isSelected: currentView == .community) {
+                    chatEntryGameId = nil
+                    navigateTo(.community)
+                }
             }
             BottomNavItem(icon: "bag.fill", label: "상점", isSelected: currentView == .store) {
                 navigateTo(.store)
@@ -1908,6 +1956,8 @@ private struct BottomNavItem: View {
                     .font(AppFont.h3)
                 Text(label)
                     .font(AppFont.micro)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
             .foregroundColor(isSelected ? teamTheme.navIndicator : AppColors.gray500)
             .frame(maxWidth: .infinity)

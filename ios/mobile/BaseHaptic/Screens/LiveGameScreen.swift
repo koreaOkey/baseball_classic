@@ -5,6 +5,8 @@ struct LiveGameScreen: View {
     let activeTheme: ThemeData?
     let gameId: String?
     let onBack: () -> Void
+    /// 담타존(경기 채팅)으로 이동. nil 이면 버튼을 그리지 않는다.
+    var onOpenChat: ((String) -> Void)? = nil
 
     @State private var gameState: LiveGameState?
     @State private var events: [LiveEvent] = []
@@ -70,6 +72,12 @@ struct LiveGameScreen: View {
                 events: events,
                 boxscore: boxscore
             )
+        }
+        // 담타존 버튼 — 방 목록 응답에 이 경기의 열린 방이 있을 때만 보인다. 여기서는 채팅 연결을 만들지 않는다.
+        .overlay(alignment: .bottomTrailing) {
+            if let onOpenChat {
+                ChatLiveEntryButton(gameId: gameId, onOpen: onOpenChat)
+            }
         }
     }
 

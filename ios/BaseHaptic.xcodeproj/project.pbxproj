@@ -81,6 +81,12 @@
 		A217C18F01157D1228B77518 /* VentingTool.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04D2FE95FBF4D5FB9A863806 /* VentingTool.swift */; };
 		A5152CBC3F32FAF1ED030AED /* Colors.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45C0734BB3B091847ABD41DA /* Colors.swift */; };
 		A5383A01F126F0E81F890728 /* BackendGamesRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC2E052F69D69923ADFD1D45 /* BackendGamesRepository.swift */; };
+		1FCCE07F7654BF00E8B6E408 /* ChatAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC03360FC6ED1D425B75CD64 /* ChatAPI.swift */; };
+		E2AA04BF2E539BC2A0AFEE91 /* ChatModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 102F36B8E1380663DE47E71D /* ChatModels.swift */; };
+		C704D375ECD04ED0A4233DD8 /* ChatRoomScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = E99A586FB323F5BE7A9A4E04 /* ChatRoomScreen.swift */; };
+		CA52CF62FCEC0DC11E13BCBC /* ChatRoomViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10095AEA10C5884FB917D76E /* ChatRoomViewModel.swift */; };
+		BA50FDD1EC250B8D97962C06 /* ChatSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6867CACDB2E018EDED6FC785 /* ChatSheets.swift */; };
+		D6933E1425A7F5E641D6FB73 /* CommunityScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = A24380714EAE15EF854BE9A5 /* CommunityScreen.swift */; };
 		A68DF763191DCBD808FDEEE5 /* VentingLiveEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3BF6065006D97036C65F2C70 /* VentingLiveEntry.swift */; };
 		A870EA84A0BF7DFA4457DC0B /* 루나 시그널.png in Resources */ = {isa = PBXBuildFile; fileRef = 92808772D1756216D41279FD /* 루나 시그널.png */; };
 		A879068BB3DA72E9404B1CB5 /* GameData.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FF14835688DCF81CAB8F7F1 /* GameData.swift */; };
@@ -192,6 +198,12 @@
 		351633B3FAFD947CDA357C7C /* VentingHapticPlaying.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VentingHapticPlaying.swift; sourceTree = "<group>"; };
 		355FEA622561056F9EC940C7 /* BaseHapticWatch Watch App.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "BaseHapticWatch Watch App.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		39BDCDFE97BFDA1971B13785 /* VentingEventsReporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VentingEventsReporter.swift; sourceTree = "<group>"; };
+		FC03360FC6ED1D425B75CD64 /* ChatAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatAPI.swift; sourceTree = "<group>"; };
+		102F36B8E1380663DE47E71D /* ChatModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatModels.swift; sourceTree = "<group>"; };
+		E99A586FB323F5BE7A9A4E04 /* ChatRoomScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatRoomScreen.swift; sourceTree = "<group>"; };
+		10095AEA10C5884FB917D76E /* ChatRoomViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatRoomViewModel.swift; sourceTree = "<group>"; };
+		6867CACDB2E018EDED6FC785 /* ChatSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatSheets.swift; sourceTree = "<group>"; };
+		A24380714EAE15EF854BE9A5 /* CommunityScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommunityScreen.swift; sourceTree = "<group>"; };
 		3BF6065006D97036C65F2C70 /* VentingLiveEntry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VentingLiveEntry.swift; sourceTree = "<group>"; };
 		3CB394E5FE0AB0CE864FEB37 /* 야구의 밤.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "야구의 밤.png"; sourceTree = "<group>"; };
 		40F94DFC1744C68082E1AC79 /* OnboardingScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingScreen.swift; sourceTree = "<group>"; };
@@ -399,6 +411,20 @@
 			path = Screens;
 			sourceTree = "<group>";
 		};
+		295ACEE53F654147E6FD3EDB /* Chat */ = {
+			isa = PBXGroup;
+			children = (
+				FC03360FC6ED1D425B75CD64 /* ChatAPI.swift */,
+				102F36B8E1380663DE47E71D /* ChatModels.swift */,
+				E99A586FB323F5BE7A9A4E04 /* ChatRoomScreen.swift */,
+				10095AEA10C5884FB917D76E /* ChatRoomViewModel.swift */,
+				6867CACDB2E018EDED6FC785 /* ChatSheets.swift */,
+				A24380714EAE15EF854BE9A5 /* CommunityScreen.swift */,
+			);
+			name = Chat;
+			path = mobile/BaseHaptic/Chat;
+			sourceTree = "<group>";
+		};
 		2D1440FAE3461380CA5B2787 /* VentingMode */ = {
 			isa = PBXGroup;
 			children = (
@@ -530,6 +556,7 @@
 				C739E277C7817150EF8B4D64 /* BaseHapticLiveActivity */,
 				A374C6DDCD437AA662A94960 /* BaseHapticShared */,
 				20915E22D05CA394389242BE /* BaseHapticWatch */,
+				295ACEE53F654147E6FD3EDB /* Chat */,
 				2D1440FAE3461380CA5B2787 /* VentingMode */,
 				A7D6830F8E7FB5E160EC44F1 /* Products */,
 			);
@@ -840,6 +867,12 @@
 				43ED0FE54795C259DBAF5F44 /* VentingGateProviding.swift in Sources */,
 				D52D97B7AE156BEB764A1EC4 /* VentingHapticPlaying.swift in Sources */,
 				6A9EA505EA8AAEA1CF2E8668 /* VentingHomeCard.swift in Sources */,
+				1FCCE07F7654BF00E8B6E408 /* ChatAPI.swift in Sources */,
+				E2AA04BF2E539BC2A0AFEE91 /* ChatModels.swift in Sources */,
+				C704D375ECD04ED0A4233DD8 /* ChatRoomScreen.swift in Sources */,
+				CA52CF62FCEC0DC11E13BCBC /* ChatRoomViewModel.swift in Sources */,
+				BA50FDD1EC250B8D97962C06 /* ChatSheets.swift in Sources */,
+				D6933E1425A7F5E641D6FB73 /* CommunityScreen.swift in Sources */,
 				A68DF763191DCBD808FDEEE5 /* VentingLiveEntry.swift in Sources */,
 				BF9B72D69A48D151B784CAD9 /* VentingModels.swift in Sources */,
 				37D04C0E7E98A740EEF2DD47 /* VentingOpenConditionChecker.swift in Sources */,

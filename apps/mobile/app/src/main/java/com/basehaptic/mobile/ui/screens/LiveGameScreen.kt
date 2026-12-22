@@ -107,6 +107,7 @@ import com.basehaptic.mobile.ui.theme.Orange500
 import com.basehaptic.mobile.ui.theme.Red500
 import com.basehaptic.mobile.ui.theme.Yellow400
 import com.basehaptic.mobile.ui.theme.Yellow500
+import com.basehaptic.mobile.chat.ui.ChatLiveEntryButton
 import com.basehaptic.mobile.venting.ui.VentingLiveEntryOverlay
 import java.util.Locale
 import kotlin.math.max
@@ -122,7 +123,9 @@ fun LiveGameScreen(
     gameId: String?,
     syncedGameId: String?,
     onSetSyncedGame: (String?) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    showChatButton: Boolean = false,
+    onOpenChat: () -> Unit = {}
 ) {
     val teamDisplayNameStyle = LocalTeamDisplayNameStyle.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -522,6 +525,14 @@ fun LiveGameScreen(
             boxscore = boxscore,
             modifier = Modifier.align(Alignment.BottomStart)
         )
+
+        // 담타존 진입 — 서버에서 켜져 있고 이 경기의 방이 열려 있을 때만. 여기서는 연결을 만들지 않는다.
+        if (showChatButton && !gameId.isNullOrBlank()) {
+            ChatLiveEntryButton(
+                onClick = onOpenChat,
+                modifier = Modifier.align(Alignment.BottomEnd)
+            )
+        }
 
         if (showPromotedPrompt) {
             AlertDialog(

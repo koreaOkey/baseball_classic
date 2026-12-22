@@ -211,7 +211,10 @@ def build_router(
             service.ensure_watch()
             await service.hub.send_to(
                 websocket,
-                service.hub.first_frame(room, recent=recent, can_write=can_write and info.state == "open", hidden=hidden),
+                service.hub.first_frame(
+                    room, recent=recent, can_write=can_write and info.state == "open", hidden=hidden,
+                    me=service.sender_mark(session.device_hash, info.game_id),
+                ),
             )
             while True:
                 await websocket.receive_text()  # 클라이언트는 보내지 않는다. 연결 유지 신호만 받는다.

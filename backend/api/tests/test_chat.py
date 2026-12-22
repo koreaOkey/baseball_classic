@@ -225,6 +225,7 @@ def test_send_reaches_room_and_other_room_is_read_only(client):
         frame = read_until(ws, "m")
         assert time.time() - started < 1.0  # 1초 안에 전달
         message = frame["m"][0]
+        assert first["me"] == message["s"]  # 내 글을 구분할 표식
         assert message["x"] == "아 씨발 또 실책이네" and message["r"] == 1  # 거친 말은 통과하고 표시만 붙는다
         assert message["n"] == writer["nickname"] and message["k"] == "LG"
         assert set(message) <= {"i", "n", "k", "s", "x", "r", "f", "q"}  # 기기·접속 정보는 나가지 않는다
