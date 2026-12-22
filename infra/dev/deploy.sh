@@ -1,5 +1,6 @@
 #!/bin/sh
-# 맥북에서 실행: 지금 작업 폴더의 백엔드 코드를 맥미니 개발 서버에 올린다.
+# 맥미니나 맥북에서 실행: 지금 작업 폴더의 백엔드 코드를 맥미니 개발 서버에 올린다.
+# 맥미니에서 돌리면 ssh 없이 그 자리에서 한다 (DEV_HOST=local 과 같음).
 #   infra/dev/deploy.sh            코드 복사 → 이미지 빌드 → 마이그레이션 → 기동 → /health 확인
 #   infra/dev/deploy.sh --status   개발 서버에 올라가 있는 코드와 컨테이너 상태
 #   infra/dev/deploy.sh --logs     백엔드 로그 따라 보기
@@ -17,8 +18,17 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)
 cd "$ROOT"
 
+case "$DEV_HOST:$(hostname -s)" in mini:*[Mm]acmini*) DEV_HOST=local ;; esac
+if [ "$DEV_HOST" = local ]; then
+  DEST=$HOME/$DEV_DIR
+  on_host() { (cd "$HOME" && sh -c "$1"); }
+else
+  DEST=$DEV_HOST:$DEV_DIR
+  on_host() { ssh "$DEV_HOST" "$1"; }
+fi
+
 remote() {
-  ssh "$DEV_HOST" "$DOCKER_PATH; cd ~/$DEV_DIR/infra/dev && $1"
+  on_host "$DOCKER_PATH; cd ~/$DEV_DIR/infra/dev && $1"
 }
 COMPOSE='docker compose --env-file dev.env -f compose.yml'
 
@@ -43,14 +53,14 @@ commit=$(git rev-parse --short HEAD)
 dirty=$(git status --porcelain -- backend/api db/migrations infra/dev | wc -l | tr -d ' ')
 
 echo "==> 코드 복사 (${branch} @ ${commit}, 커밋 안 된 변경 ${dirty}개)"
-ssh "$DEV_HOST" "mkdir -p ~/$DEV_DIR/backend/api ~/$DEV_DIR/db/migrations ~/$DEV_DIR/infra/dev"
+on_host "mkdir -p ~/$DEV_DIR/backend/api ~/$DEV_DIR/db/migrations ~/$DEV_DIR/infra/dev"
 RSYNC='rsync -az --delete --exclude .venv --exclude __pycache__ --exclude .pytest_cache --exclude *.db --exclude .env'
-$RSYNC backend/api/ "$DEV_HOST:$DEV_DIR/backend/api/"
-$RSYNC db/migrations/ "$DEV_HOST:$DEV_DIR/db/migrations/"
-$RSYNC --exclude dev.env infra/dev/ "$DEV_HOST:$DEV_DIR/infra/dev/"
-ssh "$DEV_HOST" "printf '%s\n' 'branch: $branch' 'commit: $commit' 'uncommitted: $dirty' 'deployed_at: $(date '+%Y-%m-%d %H:%M:%S %Z')' > ~/$DEV_DIR/DEPLOYED"
+$RSYNC backend/api/ "$DEST/backend/api/"
+$RSYNC db/migrations/ "$DEST/db/migrations/"
+$RSYNC --exclude dev.env infra/dev/ "$DEST/infra/dev/"
+on_host "printf '%s\n' 'branch: $branch' 'commit: $commit' 'uncommitted: $dirty' 'deployed_at: $(date '+%Y-%m-%d %H:%M:%S %Z')' > ~/$DEV_DIR/DEPLOYED"
 
-if ! ssh "$DEV_HOST" "test -f ~/$DEV_DIR/infra/dev/dev.env"; then
+if ! on_host "test -f ~/$DEV_DIR/infra/dev/dev.env"; then
   echo "맥미니에 ~/$DEV_DIR/infra/dev/dev.env 가 없습니다. dev.env.example 을 보고 먼저 만드세요." >&2
   exit 1
 fi
