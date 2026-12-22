@@ -6,6 +6,8 @@ __pycache__/
 # Data samples & outputs
 *.xlsx
 *.json
+# Xcode 에셋 카탈로그 설정은 앱 빌드에 필요하다
+!**/*.xcassets/**/Contents.json
 ~$*.xlsx
 
 # Android
