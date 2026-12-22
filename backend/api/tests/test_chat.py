@@ -561,3 +561,24 @@ def test_operator_reports_unhide_and_ban_endpoints(client):
         assert send(client, reporter, room, "하…").json()["code"] == "banned"
         assert client.post("/internal/chat/moderate", json={"action": "unban", "deviceHash": device_hash}, headers=ADMIN).json()["changed"] == 1
         assert send(client, reporter, room, "하…").status_code == 200
+
+
+def test_account_deletion_forgets_nickname_and_unlinks_messages(client):
+    open_chat(client)
+    user_id = "33333333-3333-3333-3333-333333333333"
+    token = jwt.encode({"sub": user_id, "aud": "authenticated"}, JWT_SECRET, algorithm="HS256")
+    assert client.put("/chat/nickname", json={"nickname": "곧떠날사람"}, headers={"Authorization": f"Bearer {token}"}).status_code == 200
+    with svc.storage._engine.begin() as conn:
+        conn.execute(
+            text(
+                "insert into chat_messages (id, game_id, room_id, team, device_hash, user_id, nickname, body, kind, rough, hidden, created_at) "
+                "values ('leaver-msg', 'g', 'g:H', 'LG', 'd', :u, '곧떠날사람', 'b', 'text', :f, :f, :now)"
+            ),
+            {"u": user_id, "f": False, "now": datetime.now(timezone.utc)},
+        )
+    client.portal.call(lambda: svc.forget_user(user_id))
+    with svc.storage._engine.connect() as conn:
+        assert conn.execute(text("select count(*) from chat_nicknames where user_id = :u"), {"u": user_id}).scalar() == 0
+        assert conn.execute(text("select user_id from chat_messages where id = 'leaver-msg'")).scalar() is None
+    again = client.post("/chat/session", json={"deviceId": "device-leaver-0001"}, headers={"Authorization": f"Bearer {token}"}).json()
+    assert again["fixed"] is False

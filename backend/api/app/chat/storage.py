@@ -429,6 +429,19 @@ class ChatStorage:
 
         return await self._call(_save)
 
+    async def forget_user(self, user_id: str) -> tuple[int, int]:
+        """계정 삭제: 고정 닉네임을 지우고, 남은 글 기록에서 계정 연결을 끊는다(글은 보관 기간까지 남는다)."""
+
+        def _save() -> tuple[int, int]:
+            with self._engine.begin() as conn:
+                nicknames = conn.execute(text("delete from chat_nicknames where user_id = :user_id"), {"user_id": user_id})
+                messages = conn.execute(
+                    text("update chat_messages set user_id = null where user_id = :user_id"), {"user_id": user_id}
+                )
+                return int(nicknames.rowcount or 0), int(messages.rowcount or 0)
+
+        return await self._call(_save)
+
     async def purge_expired(self, *, retention_days: int) -> int:
         """보관 기간이 지난 글을 지운다. 처리가 끝나지 않은 신고가 걸린 글은 남긴다."""
 

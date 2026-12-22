@@ -1328,6 +1328,7 @@ async def delete_account(
 
     # Supabase 계정 삭제 성공 시 백엔드 보유 데이터도 함께 정리 (best-effort)
     await asyncio.to_thread(_purge_user_backend_rows, user_id)
+    await chat_service.forget_user(user_id)
 
     return {"status": "ok"}
 

@@ -359,6 +359,18 @@ class ChatService:
             pass
         return {"ok": True, "nickname": name}
 
+    async def forget_user(self, user_id: str) -> None:
+        """계정 삭제 뒤 정리. 실패해도 탈퇴는 막지 않는다."""
+        try:
+            nicknames, messages = await asyncio.wait_for(self.storage.forget_user(user_id), timeout=8)
+            logger.info("chat account data purged: user_id=%s nicknames=%d messages_unlinked=%d", user_id, nicknames, messages)
+        except Exception as exc:
+            logger.warning("chat account data purge failed: user_id=%s err=%s", user_id, exc.__class__.__name__)
+        try:
+            await self.store.delete(f"chat:nick:{user_id}")
+        except StoreUnavailable:
+            pass
+
     # ---- 방 ----
 
     async def _games(self, start: date, end: date) -> list[dict[str, Any]]:
