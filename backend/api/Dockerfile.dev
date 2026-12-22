@@ -1,0 +1,26 @@
+# 맥미니 개발 서버용 백엔드 이미지 (infra/dev/compose.yml 이 빌드한다).
+# Railway 운영은 Railpack 이 같은 소스를 빌드한다: Python 은 .python-version, 가상환경 /app/.venv,
+# 시작 명령은 uvicorn --workers 1. 여기서도 같은 값으로 맞춘다. 
+# 파일 이름이 Dockerfile 이면 Railway 가 Railpack 대신 이 파일로 운영을 빌드하므로 Dockerfile.dev 로 둔다.
+ARG PYTHON_VERSION=3.12.8
+FROM python:${PYTHON_VERSION}-slim-bookworm
+
+ENV PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PATH=/app/.venv/bin:$PATH \
+    MALLOC_ARENA_MAX=2 \
+    PORT=8080
+
+WORKDIR /app
+
+COPY requirements.txt ./
+RUN python -m venv /app/.venv && pip install -r requirements.txt
+
+COPY . .
+
+EXPOSE 8080
+
+HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=5 \
+  CMD python -c "import os,urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/health' % os.environ['PORT'], timeout=4)"
+
+CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT} --workers 1"]

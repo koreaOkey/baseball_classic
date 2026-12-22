@@ -24,6 +24,7 @@ Claude Code 메모리에만 있던 제품 규칙을 두 툴이 같이 읽도록 
 - **다이어그램 도구**: 새 아키텍처 설계·대안 비교는 Mermaid로 그린다(OpenSpec design.md의 Mermaid 블록, `mmdc`로 렌더 확인, 없으면 `npm i -g @mermaid-js/mermaid-cli`). 확정된 시스템을 공유용 한 장으로 그릴 때는 stack-diagram 스킬(공식 로고, HTML·PNG)을 쓴다. 둘 다 코드로 렌더하는 다이어그램이라 위 이미지 제작 규칙(디자이너 위임) 대상이 아니다. stack-diagram의 공개 갤러리 공유는 사용자가 원할 때만 한다.
 - **변경 기록 자동화**: 코드·인프라 변경을 마무리하면 요청이 없어도 `openspec/changes/archive/{날짜-제목}/`에 proposal.md와 tasks.md를 작성한다. 형식은 기존 archive 항목(proposal: Why/What Changes/Capabilities/Impact, tasks: 체크리스트)을 따른다.
 - **배포 기준 브랜치**: 실운영은 `staging` 브랜치다. Railway 프로젝트 baseball-classic-staging이 staging tip을 배포하며 `origin/staging` 푸시가 곧 프로덕션 배포 트리거다. 검증 전에 staging을 푸시하지 않는다. 브랜치·태그·롤백 절차는 `openspec/specs/release/spec.md`를 먼저 본다.
+- **브랜치 작업 흐름(2026-12-22)**: 오래 두는 브랜치는 `staging` 하나다. `staging`에 직접 커밋하지 않는다. 작업은 `staging`에서 딴 `feature/<이름>`(급한 수정은 `hotfix/<이름>`)에서 하고, `infra/dev/deploy.sh`로 맥미니 개발 서버에 올려 확인한 뒤 `staging`에 머지·푸시하고 태그(`backend-v…`, `ios-v…`, `android-v…`)를 붙인다. `develop` 브랜치는 만들지 않는다. `main`은 쓰지 않으며 그대로 둔다. 미완성 기능은 끄기 스위치 뒤에 두고 조각마다 합친다(백엔드는 더하기만, 옛 앱이 쓰는 응답은 유지). 배포본 코드는 `../baseball_classic-deployed`(`origin/staging` worktree)에 있다. 개발 DB를 깨끗이 맞출 때는 `infra/dev/deploy.sh --reset-db`.
 
 ## OpenClaw 실행 규칙
 
