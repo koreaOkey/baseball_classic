@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>야구봄 타구 리플레이</title>
+<style>
+html, body { margin: 0; height: 100%; background: #0b0f0d; color: #f3f5f2; font: 15px/1.4 -apple-system, "Apple SD Gothic Neo", Roboto, "Noto Sans KR", sans-serif; -webkit-user-select: none; user-select: none; }
+body { display: grid; grid-template-rows: minmax(0, 1fr) auto; }
+#view { position: relative; overflow: hidden; min-height: 0; }
+#field { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+#labels { position: absolute; inset: 0; pointer-events: none; }
+.lbl { position: absolute; left: 0; top: 0; padding: 1px 7px; border-radius: 4px; background: rgba(8,12,10,.8); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.lbl.off { background: #f3f5f2; color: #10150f; }
+#phase { position: absolute; left: 14px; top: 12px; font-size: 13px; font-weight: 600; text-shadow: 0 1px 3px #000; }
+#cam, #again { font: inherit; font-weight: 600; border: 0; border-radius: 8px; min-height: 44px; padding: 0 14px; color: #f3f5f2; background: rgba(8,12,10,.74); }
+#cam { position: absolute; right: 10px; top: 10px; }
+#cam[aria-pressed="true"] { background: #f3f5f2; color: #10150f; }
+#again { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); background: #ffb347; color: #1d1305; padding: 0 22px; }
+[hidden] { display: none !important; }
+#call { position: absolute; left: 0; right: 0; top: 24%; text-align: center; font-size: 44px; font-weight: 800; text-shadow: 0 2px 10px rgba(0,0,0,.55); opacity: 0; pointer-events: none; }
+#call.show { animation: call 1.2s ease-out; }
+@keyframes call { 0% { opacity: 0; } 12%, 65% { opacity: 1; } 100% { opacity: 0; } }
+footer { padding: 14px 16px calc(14px + env(safe-area-inset-bottom)); }
+#meta { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; color: #aab5ad; }
+#what { font-size: 21px; font-weight: 700; margin: 2px 0 10px; }
+.key { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; color: #cdd5cf; }
+.key span::before { content: ""; display: inline-block; width: 18px; height: 10px; margin-right: 6px; vertical-align: -1px; background: #ffb347; opacity: .8; }
+.key .est::before { height: 0; background: none; border-top: 3px dashed #fff0c9; vertical-align: 4px; opacity: 1; }
+</style>
+<div id="view">
+  <canvas id="field" aria-label="타구 3D 리플레이"></canvas><div id="labels" aria-hidden="true"></div>
+  <div id="phase"></div><div id="call" aria-live="polite"></div>
+  <button id="cam" type="button" aria-pressed="false">위에서</button><button id="again" type="button" hidden>다시 보기</button>
+</div>
+<footer>
+  <div id="meta"><span id="who"></span><span id="pitch"></span></div>
+  <div id="what"></div>
+  <div class="key"><span>기록: <b id="zoneName"></b></span><span class="est">추정 궤적 · 실제 낙구 지점과 다를 수 있음</span></div>
+</footer>
+<script>/*__LIBS__*/</script>
+<script>const PENGUIN_GLB = "/*__GLB__*/", PENGUIN_TEX = "/*__TEX__*/", PENGUIN_MASK = "/*__MASK__*/";</script>
+<script>/*__PLAYER__*/</script>
+</html>
