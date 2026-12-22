@@ -19,7 +19,10 @@
 - [x] 사용자 선택 3번: relay 브라우저 브리지 구현(`crawler/naver_relay_bridge.py`, naver_http relay 라우팅), 맥미니 Playwright 1.64.1 + Chromium 설치, launchd plist·run.sh(`NAVER_RELAY_BRIDGE_URL`) 반영. 테스트 5개 추가, 크롤러 테스트 93개 통과
 - [x] 브리지 등록·시작(사용자 실행, 22:08:58 listening, `/health` ok)과 크롤러 재시작(22:09:03, 디스패처 환경에 `NAVER_RELAY_BRIDGE_URL` 확인). 4차전 1회 relay를 브리지로 받아 `200 318247B 0.66s` 확인(사용자 실행). 실제 경기 이벤트로 최종 확인
 - [x] 디스패처 새 판정 확인: relay 차단 중에도 `available=False final=True fetchFailed=False`로 4차전 종료 처리
-- [ ] 5차전에서 이벤트·햅틱 수신 확인
+- [x] 5차전 경기 전 점검(11/8 13:54): 디스패처가 11:00에 크롤러 실행(available=True), 브리지 페이지가 5차전 중계 페이지, crawler relay_unavailable 0회, 백엔드 전송 38회, 박스스코어 타자 17:17·투수 13:13 사전 반영, 상태 SCHEDULED
+- [x] 5차전 라이브 ingest(11/8 14:55, 3회말 KT 1:0 삼성): 백엔드 LIVE·updatedAt 14초 전, 이벤트 156건(투구 단위 STRIKE·BALL·OUT·HIT·SCORE 포함), crawler `inserted>0` 전송 95회·relay_unavailable 0회·오류 0, 브리지·디스패처 경고 0 → 브리지 경유 문자중계로 이벤트 정상 수신
+- [x] 5차전 종료 반영(11/8 17:43 확인): FINISHED KT 1-12 삼성(17:04 KST 갱신), 고유 이벤트 541건(STRIKE 134·BALL 112·OUT 51·HIT 18·SCORE 13·PITCHER_CHANGE 6·WALK 4 등), 박스스코어 타자 17:17·투수 13:13. 크롤러 17:04 status=ENDED 후 정상 종료(exit=0). freshness 14~17시 알림 0, dispatcher 네이버 타임아웃 0, crawler relay_unavailable·오류 0
+- [ ] 푸시·워치 햅틱 실기기 수신 확인(사용자)
 - [ ] 11/8 14:00 한국시리즈 5차전 라이브 ingest 확인
 - [ ] 선택: 맥미니 이더넷 연결, `sudo pmset -a autorestart 1`, 자동 로그인 확인
 - [x] Android/iOS, 모바일/워치 영향 확인: 백엔드 무변경이라 영향 없음
