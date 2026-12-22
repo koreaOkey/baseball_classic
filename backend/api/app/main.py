@@ -115,6 +115,8 @@ from .weather import (
     build_weather_summary,
 )
 from .workers.cheer_validator import validate_pending_cheer_events
+from .chat.routes import build_router as build_chat_router
+from .chat.service import ChatService
 from .venting import (
     VALID_VENTING_EVENT_TYPES,
     compute_regret_for_game_background,
@@ -360,10 +362,13 @@ def _rollback_session_safely(db: Session, *, game_id: str, attempt: int) -> bool
 async def _broadcast_live_message(game_id: str, message: dict[str, Any]) -> None:
     await event_bus.broadcast(game_id, message)
     await redis_relay.publish(game_id, message)
+    # 담타존은 경기 메시지를 읽기만 한다(점수 한 줄·이벤트 카드). 방이 없으면 바로 돌아온다.
+    chat_service.on_game_message(game_id, message)
 
 
 async def _on_redis_live_message(game_id: str, message: dict[str, Any]) -> None:
     await event_bus.broadcast(game_id, message)
+    chat_service.on_game_message(game_id, message)
 
 
 async def _cache_game_data(
@@ -655,6 +660,45 @@ async def _memory_trim_loop() -> None:
         await asyncio.sleep(interval)
 
 
+async def _chat_games_provider(from_date: date, to_date: date) -> list[dict[str, Any]]:
+    """담타존 방 목록용 경기 조회. /games 와 같은 캐시 키를 써서 DB 조회를 늘리지 않는다."""
+    single = from_date == to_date
+    limit = 20 if single else 200
+    cache_key = (
+        "http:games:v1:status=:"
+        f"date={(from_date.isoformat() if single else '')}:"
+        f"from={('' if single else from_date.isoformat())}:"
+        f"to={('' if single else to_date.isoformat())}:"
+        f"team=:limit={limit}"
+    )
+    payload = await _get_or_set_http_cache_payload(
+        cache_key=cache_key,
+        ttl_sec=_games_list_cache_ttl(
+            game_date=from_date if single else None,
+            from_date=None if single else from_date,
+            to_date=None if single else to_date,
+        ),
+        loader=lambda: {
+            "items": _list_games_payload(
+                status=None,
+                game_date=from_date if single else None,
+                from_date=None if single else from_date,
+                to_date=None if single else to_date,
+                limit=limit,
+            )
+        },
+    )
+    return payload.get("items") or []
+
+
+chat_service = ChatService(
+    settings=settings,
+    games_provider=_chat_games_provider,
+    team_display=lambda raw: _team_display_name(raw),
+    team_codes=lambda raw: _team_codes_for_match(raw),
+)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     if not settings.supabase_jwt_secret:
@@ -679,9 +723,14 @@ async def lifespan(_: FastAPI):
     weather_prewarm_task = asyncio.create_task(_weather_prewarm_loop())
     la_heartbeat_task = asyncio.create_task(live_activity_sender.run_heartbeat_loop())
     memory_trim_task = asyncio.create_task(_memory_trim_loop())
+    chat_service.start()
     try:
         yield
     finally:
+        try:
+            await chat_service.stop()
+        except Exception:
+            logger.exception("chat service stop failed")
         for task in (purge_task, weather_prewarm_task, la_heartbeat_task, memory_trim_task):
             task.cancel()
             try:
@@ -693,6 +742,13 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title=settings.app_name, lifespan=lifespan)
+app.include_router(
+    build_chat_router(
+        chat_service,
+        user_id_from_authorization=lambda authorization: _extract_user_id_from_token(authorization),
+        crawler_api_key=settings.crawler_api_key,
+    )
+)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,

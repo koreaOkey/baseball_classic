@@ -88,6 +88,19 @@ class Settings(BaseSettings):
     # 실테스트 시 이 값을 테스트 빌드 버전으로 두면 그 빌드(=본인)만 받는다.
     venting_loss_push_min_version: str = ""
 
+    # 담타존(경기 중 실시간 채팅). 켜고 끄는 것은 환경 변수가 아니라 Redis 값(chat:status)이다.
+    # 아래는 값이 없을 때의 기본값과 서버 쪽 상한이다.
+    chat_default_status: str = "off"  # open | readonly | off
+    chat_room_mode: str = "team"  # team(팀별 방) | merged(경기당 한 방)
+    chat_frame_interval_ms: int = 500
+    chat_max_connections: int = 500
+    chat_room_max_connections: int = 300
+    chat_report_hide_threshold: int = 3
+    chat_retention_days: int = 30
+    chat_ws_base_url: str = ""  # 비우면 요청이 들어온 주소로 만든다. 채팅 통로만 옮길 때 지정
+    chat_database_url: str = ""  # 비우면 database_url. 전용 연결 1개만 쓴다
+    chat_token_secret: str = ""  # 비우면 Supabase JWT 시크릿에서 만든다
+
     @property
     def cors_origins(self) -> list[str]:
         raw = self.cors_allow_origins.strip()
