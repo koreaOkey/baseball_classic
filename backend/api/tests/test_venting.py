@@ -349,3 +349,87 @@ def test_fielder_position_unknown_stays_anonymous():
     assert fielder is not None
     assert fielder["role_label"] == "수비수"
     assert fielder["batting_order"] is None
+
+
+def _delete_account(user_id: str, monkeypatch):
+    """Supabase 계정 삭제만 흉내 내고 나머지는 실제 탈퇴 경로를 탄다."""
+    import jwt
+    from app import main as main_module
+
+    class _FakeSupabase:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            return False
+
+        async def delete(self, *_, **__):
+            return type("Resp", (), {"status_code": 200, "text": ""})()
+
+    monkeypatch.setattr(main_module.settings, "supabase_url", "http://supabase.invalid")
+    monkeypatch.setattr(main_module.settings, "supabase_service_role_key", "service-key")
+    monkeypatch.setattr(main_module.httpx, "AsyncClient", _FakeSupabase)
+    token = jwt.encode(
+        {"sub": user_id, "aud": "authenticated"},
+        "test-jwt-secret-0123456789abcdef0123456789abcdef",
+        algorithm="HS256",
+    )
+    return client.delete("/account", headers={"Authorization": f"Bearer {token}"})
+
+
+def _venting_rows(game_id: str) -> list[tuple[str | None, str]]:
+    with SessionLocal() as db:
+        rows = db.query(VentingEvent).filter(VentingEvent.game_id == game_id).order_by(VentingEvent.id).all()
+        return [(row.user_id, row.event_type) for row in rows]
+
+
+def _record(user_id: str | None, game_id: str, event_type: str = "room_enter") -> None:
+    with SessionLocal() as db:
+        venting_module.record_venting_event(
+            db, event_type=event_type, team="KT", game_id=game_id, user_id=user_id, platform="ios"
+        )
+        db.commit()
+
+
+def test_account_deletion_unlinks_venting_events_and_keeps_aggregates(monkeypatch):
+    _enable()
+    game_id = "unlink-1"
+    _record("leaver-1", game_id)
+    _record("leaver-1", game_id, "destroy_complete")
+    _record("stayer-1", game_id)
+    _record(None, game_id)
+    season = str(datetime.now(venting_module.KST).year)
+    before = client.get(f"/venting/team-ranking?season={season}").json()
+
+    assert _delete_account("leaver-1", monkeypatch).status_code == 200
+
+    # 행은 그대로, 탈퇴한 사람의 연결만 끊긴다.
+    assert _venting_rows(game_id) == [
+        (None, "room_enter"),
+        (None, "destroy_complete"),
+        ("stayer-1", "room_enter"),
+        (None, "room_enter"),
+    ]
+    assert client.get(f"/venting/team-ranking?season={season}").json() == before
+    # 다시 불러도 같은 결과
+    assert _delete_account("leaver-1", monkeypatch).status_code == 200
+    assert [u for u, _ in _venting_rows(game_id)] == [None, None, "stayer-1", None]
+
+
+def test_venting_unlink_runs_even_if_other_purge_fails(monkeypatch):
+    """앞의 삭제가 실패해도 빠따존 기록의 연결은 끊긴다."""
+    from app import main as main_module
+
+    _enable()
+    game_id = "unlink-2"
+    _record("leaver-2", game_id)
+    real_delete = main_module.delete
+
+    def _broken_delete(model):
+        if model is main_module.CheerEvent:
+            raise RuntimeError("boom")
+        return real_delete(model)
+
+    monkeypatch.setattr(main_module, "delete", _broken_delete)
+    assert _delete_account("leaver-2", monkeypatch).status_code == 200
+    assert _venting_rows(game_id) == [(None, "room_enter")]

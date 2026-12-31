@@ -21,7 +21,7 @@ from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Qu
 from fastapi.encoders import jsonable_encoder
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from sqlalchemy import and_, delete, func, or_, select
+from sqlalchemy import String, and_, cast, delete, func, null, or_, select, update
 from sqlalchemy.exc import DBAPIError, IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -55,6 +55,7 @@ from .models import (
     TeamSubscriptionToken,
     UserCheckinDaily,
     UserCheckinSeason,
+    VentingEvent,
 )
 from .redis_bus import RedisBroadcastRelay
 from .live_activity_sender import (
@@ -1242,6 +1243,22 @@ def _purge_user_backend_rows(user_id: str) -> None:
         )
     except Exception:
         logger.exception("account data purge failed: user_id=%s", user_id)
+
+    # 빠따존 지표는 팀 집계에 쓰므로 행은 남기고 계정 연결만 끊는다.
+    # 위 삭제가 실패해도 돌도록 따로 처리한다.
+    # user_id 칸은 표를 만든 경로에 따라 varchar 또는 uuid 라, 글자로 비교하고 형식 없는 NULL 을 넣는다.
+    try:
+        with SessionLocal() as db:
+            unlinked = db.execute(
+                update(VentingEvent)
+                .where(cast(VentingEvent.user_id, String) == user_id)
+                .values(user_id=null())
+                .execution_options(synchronize_session=False)
+            ).rowcount
+            db.commit()
+        logger.info("account venting events unlinked: user_id=%s count=%d", user_id, unlinked)
+    except Exception:
+        logger.exception("account venting unlink failed: user_id=%s", user_id)
 
 
 @app.delete("/account")
