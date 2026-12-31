@@ -16,6 +16,7 @@ from sqlalchemy import (
     UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.types import UserDefinedType
 
 from .db import Base
 
@@ -381,6 +382,28 @@ class TeamRecord(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
 
 
+class ColumnText(UserDefinedType):
+    """글자 값. DB 칸이 varchar 든, 마이그레이션이 만든 uuid·date 든 그대로 쓴다.
+
+    String 은 값에 ::VARCHAR 를 붙여 보내서 uuid·date 칸과 비교·저장할 때 오류가 난다.
+    이 형식은 아무것도 붙이지 않아 Postgres 가 칸에 맞춰 읽고, 파이썬에서는 항상 글자다.
+    """
+
+    cache_ok = True
+
+    def __init__(self, length: int) -> None:
+        self.length = length
+
+    def get_col_spec(self, **_: Any) -> str:
+        return f"VARCHAR({self.length})"
+
+    def bind_processor(self, dialect: Any) -> Any:
+        return lambda value: None if value is None else str(value)
+
+    def result_processor(self, dialect: Any, coltype: Any) -> Any:
+        return lambda value: None if value is None else str(value)
+
+
 class CheerEvent(Base):
     __tablename__ = "cheer_events"
     __table_args__ = (
@@ -390,7 +413,7 @@ class CheerEvent(Base):
     )
 
     id: Mapped[int] = mapped_column(BIGINT_TYPE, primary_key=True, autoincrement=True)
-    user_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    user_id: Mapped[str] = mapped_column(ColumnText(64), nullable=False)
     team_code: Mapped[str] = mapped_column(String(32), nullable=False)
     stadium_code: Mapped[str] = mapped_column(String(32), nullable=False)
     game_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
@@ -420,7 +443,7 @@ class TeamCheckinDaily(Base):
     )
 
     team_code: Mapped[str] = mapped_column(String(32), primary_key=True)
-    date: Mapped[str] = mapped_column(String(10), primary_key=True)
+    date: Mapped[str] = mapped_column(ColumnText(10), primary_key=True)
     count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
 
@@ -518,7 +541,7 @@ class VentingEvent(Base):
     entry_source: Mapped[str | None] = mapped_column(String(24), nullable=True)  # home_card|live|loss_push|whats_new
     team: Mapped[str] = mapped_column(String(32), nullable=False)  # 유저 응원팀
     game_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    user_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    user_id: Mapped[str | None] = mapped_column(ColumnText(64), nullable=True)
     client_ts: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     platform: Mapped[str] = mapped_column(String(16), nullable=False, default="unknown")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
@@ -533,7 +556,7 @@ class VentingTeamDaily(Base):
     )
 
     team: Mapped[str] = mapped_column(String(32), primary_key=True)
-    date: Mapped[str] = mapped_column(String(10), primary_key=True)
+    date: Mapped[str] = mapped_column(ColumnText(10), primary_key=True)
     count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
 

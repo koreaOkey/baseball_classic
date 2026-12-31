@@ -1,11 +1,11 @@
 -- 서버만 쓰는 표 12개에 행 단위 접근 제한(RLS)을 켠다.
--- 이 표들은 서버 시작 때 create_all 이 만들었고, create_all 은 RLS 를 켜지 않는다.
+-- 이 표들은 서버 시작 때 create_all 이 만들었고, 그때는 RLS 를 켜지 않았다.
 -- 그래서 앱에 들어 있는 공개 키(anon)로 읽고 쓸 수 있는 상태였다.
 --
 -- 정책은 만들지 않는다. 정책이 없으면 anon·authenticated 는 한 줄도 읽거나 쓰지 못한다.
 -- 백엔드는 표 소유자로 접속하므로 영향이 없다 (FORCE 는 쓰지 않는다).
 -- 표 내용은 바꾸지 않는다. 여러 번 돌려도 결과가 같다.
--- 표가 없으면 그 표는 건너뛰고 NOTICE 를 남긴다. 나중에 create_all 이 만들면 RLS 가 꺼진 채이므로 다시 돌린다.
+-- 표가 없으면 그 표는 건너뛰고 NOTICE 를 남긴다. 나중에 서버가 만들 때는 서버가 RLS 를 켠다(backend/api/app/db.py).
 -- 되돌리기: db/rollback/20270101_001_enable_rls_on_server_tables.sql
 
 begin;

@@ -16,6 +16,7 @@ if str(API_ROOT) not in sys.path:
 os.environ.setdefault("BASEHAPTIC_DATABASE_URL", f"sqlite+pysqlite:///{(Path(__file__).parent / 'test_backend.db').as_posix()}")
 os.environ.setdefault("BASEHAPTIC_CRAWLER_API_KEY", "test-key")
 os.environ.setdefault("BASEHAPTIC_CORS_ALLOW_ORIGINS", "*")
+os.environ.setdefault("BASEHAPTIC_SUPABASE_URL", "https://test-project.invalid")
 os.environ.setdefault("BASEHAPTIC_SUPABASE_JWT_SECRET", "test-jwt-secret-0123456789abcdef0123456789abcdef")
 
 from app import weather  # noqa: E402

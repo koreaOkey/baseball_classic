@@ -9,7 +9,6 @@ import ctypes
 import ctypes.util
 import hashlib
 import httpx
-import jwt
 import logging
 import os
 import secrets
@@ -21,7 +20,7 @@ from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Qu
 from fastapi.encoders import jsonable_encoder
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from sqlalchemy import String, and_, cast, delete, func, null, or_, select, update
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.exc import DBAPIError, IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -58,6 +57,15 @@ from .models import (
     VentingEvent,
 )
 from .redis_bus import RedisBroadcastRelay
+from .supabase_auth import (
+    JWKS_REFRESH_SEC,
+    JWKS_RETRY_SEC,
+    InvalidToken,
+    KeysUnavailable,
+    SigningKeys,
+    issuer_for,
+    verify_user_id,
+)
 from .live_activity_sender import (
     HEARTBEAT_SEC as _LA_HEARTBEAT_SEC,
     LAST_STATE_CACHE_KEY as _LA_LAST_STATE_CACHE_KEY,
@@ -658,10 +666,10 @@ async def _memory_trim_loop() -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    if not settings.supabase_jwt_secret:
-        # fail closed: 시크릿이 없으면 토큰 인증 요청은 전부 401 로 거부된다.
+    if not issuer_for(settings.supabase_url):
+        # fail closed: 발급자를 확인할 수 없으면 토큰 인증 요청은 전부 거절된다.
         logger.critical(
-            "SUPABASE_JWT_SECRET is not configured; "
+            "BASEHAPTIC_SUPABASE_URL is not configured; "
             "token-authenticated endpoints (/account, /cheer-events*) will reject all requests"
         )
     await redis_relay.start(_on_redis_live_message)
@@ -680,10 +688,11 @@ async def lifespan(_: FastAPI):
     weather_prewarm_task = asyncio.create_task(_weather_prewarm_loop())
     la_heartbeat_task = asyncio.create_task(live_activity_sender.run_heartbeat_loop())
     memory_trim_task = asyncio.create_task(_memory_trim_loop())
+    signing_keys_task = asyncio.create_task(_supabase_signing_keys_loop())
     try:
         yield
     finally:
-        for task in (purge_task, weather_prewarm_task, la_heartbeat_task, memory_trim_task):
+        for task in (purge_task, weather_prewarm_task, la_heartbeat_task, memory_trim_task, signing_keys_task):
             task.cancel()
             try:
                 await task
@@ -1192,80 +1201,78 @@ def _get_game_events_payload(
 
 # MARK: - Account Deletion
 
+supabase_signing_keys = SigningKeys(lambda: issuer_for(settings.supabase_url))
+
+
+async def _supabase_signing_keys_loop() -> None:
+    """공개키 목록을 미리 받아 두고 주기적으로 새로 받는다. 실패하면 짧은 간격으로 다시 시도한다."""
+    while True:
+        supabase_signing_keys.refresh_soon(force=True)
+        await asyncio.sleep(JWKS_RETRY_SEC)
+        if supabase_signing_keys.is_fresh():
+            await asyncio.sleep(JWKS_REFRESH_SEC - JWKS_RETRY_SEC)
+
+
 def _extract_user_id_from_token(authorization: str) -> str:
-    """Supabase JWT 서명(HS256)을 검증하고 user_id(sub)를 추출.
+    """Supabase 로그인 토큰을 검증하고 계정 번호(sub)를 돌려준다. 확인할 수 없으면 거절한다.
 
-    시크릿 미설정 시 무검증 디코드로 폴백하지 않고 401 로 fail-closed 한다.
+    네트워크를 기다리지 않으므로 이벤트 루프에서 바로 불러도 된다.
     """
-    if not settings.supabase_jwt_secret:
-        logger.critical(
-            "SUPABASE_JWT_SECRET is not configured; rejecting token-authenticated request"
-        )
-        raise HTTPException(status_code=401, detail="token verification not configured")
-
     token = authorization.removeprefix("Bearer ").strip()
     try:
-        payload = jwt.decode(
+        return verify_user_id(
             token,
-            key=settings.supabase_jwt_secret,
-            algorithms=["HS256"],
-            audience="authenticated",
+            supabase_url=settings.supabase_url,
+            hs256_secret=settings.supabase_jwt_secret,
+            signing_keys=supabase_signing_keys,
         )
-    except jwt.InvalidTokenError:
+    except KeysUnavailable:
+        logger.warning("token rejected: supabase signing keys unavailable")
+        raise HTTPException(status_code=503, detail="token verification temporarily unavailable")
+    except InvalidToken as exc:
+        # 사유만 남긴다. 토큰과 계정 번호는 남기지 않는다.
+        logger.info("token rejected: %s", exc)
         raise HTTPException(status_code=401, detail="invalid token")
-    user_id = payload.get("sub")
-    if not user_id:
-        raise HTTPException(status_code=401, detail="invalid token: missing sub")
-    return user_id
 
 
-def _purge_user_backend_rows(user_id: str) -> None:
-    """탈퇴한 사용자의 백엔드 데이터 삭제 (best-effort, 실패해도 탈퇴는 성공 처리)."""
-    try:
-        with SessionLocal() as db:
-            cheer_deleted = db.execute(
-                delete(CheerEvent).where(CheerEvent.user_id == user_id)
-            ).rowcount
-            daily_deleted = db.execute(
-                delete(UserCheckinDaily).where(UserCheckinDaily.user_id == user_id)
-            ).rowcount
-            season_deleted = db.execute(
-                delete(UserCheckinSeason).where(UserCheckinSeason.user_id == user_id)
-            ).rowcount
-            session_deleted = db.execute(
-                delete(LiveViewSession).where(LiveViewSession.user_key == user_id)
-            ).rowcount
-            db.commit()
-        logger.info(
-            "account data purged: user_id=%s cheer_events=%d user_checkin_daily=%d "
-            "user_checkin_season=%d live_view_sessions=%d",
-            user_id, cheer_deleted, daily_deleted, season_deleted, session_deleted,
-        )
-    except Exception:
-        logger.exception("account data purge failed: user_id=%s", user_id)
+def _purge_user_backend_rows(user_id: str) -> list[str]:
+    """탈퇴한 사용자의 백엔드 데이터를 정리하고, 끝내 실패한 항목 이름을 돌려준다.
 
-    # 빠따존 지표는 팀 집계에 쓰므로 행은 남기고 계정 연결만 끊는다.
-    # 위 삭제가 실패해도 돌도록 따로 처리한다.
-    # user_id 칸은 표를 만든 경로에 따라 varchar 또는 uuid 라, 글자로 비교하고 형식 없는 NULL 을 넣는다.
-    try:
-        with SessionLocal() as db:
-            unlinked = db.execute(
-                update(VentingEvent)
-                .where(cast(VentingEvent.user_id, String) == user_id)
-                .values(user_id=null())
-                .execution_options(synchronize_session=False)
-            ).rowcount
-            db.commit()
-        logger.info("account venting events unlinked: user_id=%s count=%d", user_id, unlinked)
-    except Exception:
-        logger.exception("account venting unlink failed: user_id=%s", user_id)
+    항목마다 따로 저장하므로 하나가 실패해도 나머지는 지워진다.
+    """
+    steps = {
+        "cheer_events": delete(CheerEvent).where(CheerEvent.user_id == user_id),
+        "user_checkin_daily": delete(UserCheckinDaily).where(UserCheckinDaily.user_id == user_id),
+        "user_checkin_season": delete(UserCheckinSeason).where(UserCheckinSeason.user_id == user_id),
+        "live_view_sessions": delete(LiveViewSession).where(LiveViewSession.user_key == user_id),
+        # 빠따존 지표는 팀 집계에 쓰므로 행은 남기고 계정 연결만 끊는다.
+        "venting_event": update(VentingEvent).where(VentingEvent.user_id == user_id).values(user_id=None),
+    }
+    counts: dict[str, int] = {}
+    failed: list[str] = []
+    for name, statement in steps.items():
+        for attempt in (1, 2):
+            try:
+                with SessionLocal() as db:
+                    counts[name] = db.execute(statement.execution_options(synchronize_session=False)).rowcount
+                    db.commit()
+                break
+            except Exception:
+                if attempt == 2:
+                    failed.append(name)
+                    logger.exception("account data purge failed: user_id=%s item=%s", user_id, name)
+    if failed:
+        logger.error("account data purge incomplete: user_id=%s failed=%s done=%s", user_id, failed, counts)
+    else:
+        logger.info("account data purged: user_id=%s %s", user_id, counts)
+    return failed
 
 
 @app.delete("/account")
 async def delete_account(
     request: Request,
     authorization: Annotated[str | None, Header()] = None,
-) -> dict[str, str]:
+) -> dict[str, Any]:
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="authorization header required")
 
@@ -1287,9 +1294,11 @@ async def delete_account(
         logger.error("supabase delete user failed: status=%s body=%s", resp.status_code, resp.text)
         raise HTTPException(status_code=502, detail="failed to delete account")
 
-    # Supabase 계정 삭제 성공 시 백엔드 보유 데이터도 함께 정리 (best-effort)
-    await asyncio.to_thread(_purge_user_backend_rows, user_id)
-
+    # 계정은 이미 지워졌으므로 정리가 일부 실패해도 성공으로 답하되, 무엇이 남았는지 함께 알린다.
+    # 같은 토큰으로 다시 부르면(위에서 404 를 허용) 정리만 다시 한다.
+    failed = await asyncio.to_thread(_purge_user_backend_rows, user_id)
+    if failed:
+        return {"status": "ok", "purgeFailed": failed}
     return {"status": "ok"}
 
 

@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import create_engine, inspect, text
+from sqlalchemy import Table, create_engine, event, inspect, text
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
@@ -83,6 +83,20 @@ SessionLocal = sessionmaker(bind=engine, autocommit=False, autoflush=False, expi
 
 class Base(DeclarativeBase):
     pass
+
+
+def _enable_rls_on_created_table(target: Table, connection: Connection, **_: Any) -> None:
+    """서버가 새로 만든 표에 행 단위 접근 제한을 켠다. 앱의 공개 키로 읽고 쓰지 못하게 하기 위해서다.
+
+    표를 실제로 만든 때에만 돈다. 이미 있는 표는 마이그레이션으로 켠다.
+    """
+    if connection.dialect.name != "postgresql":
+        return
+    name = connection.dialect.identifier_preparer.format_table(target)
+    connection.exec_driver_sql(f"ALTER TABLE {name} ENABLE ROW LEVEL SECURITY")
+
+
+event.listen(Table, "after_create", _enable_rls_on_created_table)
 
 
 def mark_db_unavailable(backoff_sec: float = DB_UNAVAILABLE_BACKOFF_SEC) -> None:
@@ -192,6 +206,26 @@ def _run_schema_init(bind: SchemaBind = engine) -> None:
     _ensure_device_token_columns(bind)
     _ensure_cheer_events_user_id_index(bind)
     _ensure_user_checkin_backfill(bind)
+    _warn_tables_without_rls(bind)
+
+
+def _warn_tables_without_rls(bind: SchemaBind = engine) -> None:
+    """RLS 가 꺼진 표를 로그로 알리기만 한다. 켜는 것은 사람이 마이그레이션으로 한다."""
+    if engine.dialect.name != "postgresql":
+        return
+    try:
+        with _with_connection(bind) as conn:
+            names = conn.execute(
+                text(
+                    "select relname from pg_class where relnamespace = 'public'::regnamespace "
+                    "and relkind in ('r', 'p') and not relrowsecurity order by relname"
+                )
+            ).scalars().all()
+    except SQLAlchemyError as exc:
+        logger.warning("row level security check failed err=%s", exc)
+        return
+    if names:
+        logger.warning("tables without row level security: %s", ", ".join(names))
 
 
 @contextmanager
