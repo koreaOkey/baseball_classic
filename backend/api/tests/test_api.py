@@ -30,7 +30,7 @@ from app.main import app  # noqa: E402
 from app import main as main_module  # noqa: E402
 from app import db as db_module  # noqa: E402
 from app.db import SessionLocal  # noqa: E402
-from app.models import AppConfig, DeviceToken, Game, GameBatterStat, GameEvent, GameLineupSlot, GameNote, GamePitcherStat, LiveViewSession, TeamRecord, TeamSubscriptionToken  # noqa: E402
+from app.models import AppConfig, DeviceToken, Game, GameBatterStat, GameEvent, GameLineupSlot, GameNote, GamePitcherStat, LiveActivityToken, LiveViewSession, TeamRecord, TeamSubscriptionToken  # noqa: E402
 from app.services import _event_out_count, normalize_event_type, normalize_status  # noqa: E402
 from app.weather import build_hourly_weather, build_weather_summary, clear_weather_cache, _fetch_vilage_forecast  # noqa: E402
 from app import live_activity_sender as la_module  # noqa: E402
@@ -3559,3 +3559,18 @@ def test_la_sender_concurrent_submits_keep_order() -> None:
         assert len(sent) == 2 and sender.stats["skip_stale"] == 1
 
     asyncio.run(scenario())
+
+
+def test_delete_one_live_activity_token_keeps_other_users() -> None:
+    game_id = "20270101KTSK02026"
+    with TestClient(app) as client:
+        for token in ("la-mine", "la-other"):
+            assert client.post(
+                "/live-activity-tokens", json={"token": token, "game_id": game_id, "my_team": "KT"}
+            ).status_code == 200
+        for _ in range(2):  # 다시 불러도 성공한다
+            assert client.delete(f"/live-activity-tokens/la-mine?game_id={game_id}").status_code == 200
+
+    with SessionLocal() as db:
+        tokens = [row.token for row in db.query(LiveActivityToken).filter_by(game_id=game_id)]
+    assert tokens == ["la-other"]

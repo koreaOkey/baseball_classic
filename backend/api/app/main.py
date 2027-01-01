@@ -1488,6 +1488,25 @@ def unregister_live_activity_token(
     return {"status": "ok"}
 
 
+@app.delete("/live-activity-tokens/{token}")
+def unregister_one_live_activity_token(
+    token: str,
+    background_tasks: BackgroundTasks,
+    game_id: str = Query(...),
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    """이 토큰 하나만 지운다. 토큰 없는 위 경로는 그 경기의 모든 사용자 토큰을 지운다."""
+    db.execute(
+        delete(LiveActivityToken).where(
+            LiveActivityToken.game_id == game_id,
+            LiveActivityToken.token == token,
+        )
+    )
+    db.commit()
+    background_tasks.add_task(_invalidate_live_activity_token_cache, game_id)
+    return {"status": "ok"}
+
+
 @app.post("/team-subscriptions")
 def register_team_subscription(
     payload: TeamSubscriptionRequest,
