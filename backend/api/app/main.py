@@ -1472,20 +1472,46 @@ def register_live_activity_token(
     return {"status": "ok"}
 
 
+def _release_live_activity_token(
+    db: Session, background_tasks: BackgroundTasks, game_id: str, token: str,
+) -> dict[str, str]:
+    db.execute(
+        delete(LiveActivityToken).where(
+            LiveActivityToken.game_id == game_id,
+            LiveActivityToken.token == token,
+        )
+    )
+    db.commit()
+    background_tasks.add_task(_invalidate_live_activity_token_cache, game_id)
+    return {"status": "ok"}
+
+
 @app.delete("/live-activity-tokens")
 def unregister_live_activity_token(
     background_tasks: BackgroundTasks,
     game_id: str = Query(...),
+    token: str | None = Query(default=None),
     db: Session = Depends(get_db),
 ) -> dict[str, str]:
-    rows = db.execute(
-        select(LiveActivityToken).where(LiveActivityToken.game_id == game_id)
-    ).scalars().all()
-    for row in rows:
-        db.delete(row)
-    db.commit()
-    background_tasks.add_task(_invalidate_live_activity_token_cache, game_id)
-    return {"status": "ok"}
+    """이미 배포된 앱이 토큰 없이 부르는 경로.
+
+    어느 기기의 요청인지 알 수 없어 토큰이 없으면 아무것도 지우지 않는다. 끝난 카드의 토큰은
+    다음 발송 때 APNs 응답(410)으로 정리되고, 발송이 없으면 LIVE_ROW_MAX_AGE_DAYS 뒤에 지워진다.
+    """
+    if not token:
+        return {"status": "ok"}
+    return _release_live_activity_token(db, background_tasks, game_id, token)
+
+
+@app.delete("/live-activity-tokens/{token}")
+def unregister_one_live_activity_token(
+    token: str,
+    background_tasks: BackgroundTasks,
+    game_id: str = Query(...),
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    """이 토큰 하나만 지운다."""
+    return _release_live_activity_token(db, background_tasks, game_id, token)
 
 
 @app.post("/team-subscriptions")

@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 import asyncio
@@ -27,10 +28,11 @@ os.environ["BASEHAPTIC_SUPABASE_URL"] = "https://test-project.invalid"
 os.environ["BASEHAPTIC_SUPABASE_JWT_SECRET"] = "test-jwt-secret-0123456789abcdef0123456789abcdef"
 
 from app.main import app  # noqa: E402
+from app import apns as apns_module  # noqa: E402
 from app import main as main_module  # noqa: E402
 from app import db as db_module  # noqa: E402
 from app.db import SessionLocal  # noqa: E402
-from app.models import AppConfig, DeviceToken, Game, GameBatterStat, GameEvent, GameLineupSlot, GameNote, GamePitcherStat, LiveViewSession, TeamRecord, TeamSubscriptionToken  # noqa: E402
+from app.models import AppConfig, DeviceToken, Game, GameBatterStat, GameEvent, GameLineupSlot, GameNote, GamePitcherStat, LiveActivityToken, LiveViewSession, TeamRecord, TeamSubscriptionToken  # noqa: E402
 from app.services import _event_out_count, normalize_event_type, normalize_status  # noqa: E402
 from app.weather import build_hourly_weather, build_weather_summary, clear_weather_cache, _fetch_vilage_forecast  # noqa: E402
 from app import live_activity_sender as la_module  # noqa: E402
@@ -3559,3 +3561,129 @@ def test_la_sender_concurrent_submits_keep_order() -> None:
         assert len(sent) == 2 and sender.stats["skip_stale"] == 1
 
     asyncio.run(scenario())
+
+
+def test_delete_one_live_activity_token_keeps_other_users() -> None:
+    game_id = "20270101KTSK02026"
+    with TestClient(app) as client:
+        for token in ("la-mine", "la-other"):
+            assert client.post(
+                "/live-activity-tokens", json={"token": token, "game_id": game_id, "my_team": "KT"}
+            ).status_code == 200
+        for _ in range(2):  # 다시 불러도 성공한다
+            assert client.delete(f"/live-activity-tokens/la-mine?game_id={game_id}").status_code == 200
+
+    with SessionLocal() as db:
+        tokens = [row.token for row in db.query(LiveActivityToken).filter_by(game_id=game_id)]
+    assert tokens == ["la-other"]
+
+
+def _register_la_tokens(client: TestClient, game_id: str, *tokens: str) -> None:
+    for token in tokens:
+        assert client.post(
+            "/live-activity-tokens", json={"token": token, "game_id": game_id, "my_team": "KT"}
+        ).status_code == 200
+
+
+def _la_tokens(game_id: str) -> list[str]:
+    with SessionLocal() as db:
+        return sorted(row.token for row in db.query(LiveActivityToken).filter_by(game_id=game_id))
+
+
+def test_old_app_live_activity_release_keeps_every_token() -> None:
+    """이미 배포된 앱은 토큰 없이 부른다. 누구 것인지 모르므로 지우지 않고 예전과 같이 답한다."""
+    game_id = "la-old-app-release"
+    with TestClient(app) as client:
+        _register_la_tokens(client, game_id, "la-a", "la-b")
+        response = client.delete(f"/live-activity-tokens?game_id={game_id}")
+        assert (response.status_code, response.json()) == (200, {"status": "ok"})
+        assert _la_tokens(game_id) == ["la-a", "la-b"]
+        assert client.delete(f"/live-activity-tokens?game_id={game_id}&token=").status_code == 200
+        assert _la_tokens(game_id) == ["la-a", "la-b"]
+
+
+def test_live_activity_release_with_token_query_only_removes_that_token() -> None:
+    game_id = "la-query-release"
+    with TestClient(app) as client:
+        _register_la_tokens(client, game_id, "la-a", "la-b")
+        _register_la_tokens(client, "la-query-other-game", "la-a")
+        response = client.delete(f"/live-activity-tokens?game_id={game_id}&token=la-a")
+        assert (response.status_code, response.json()) == (200, {"status": "ok"})
+    assert _la_tokens(game_id) == ["la-b"]
+    assert _la_tokens("la-query-other-game") == ["la-a"]
+
+
+def test_live_activity_tokens_left_by_old_app_are_pruned_by_apns_answer() -> None:
+    """옛 앱이 끈 카드의 토큰은 다음 발송 때 정리되고, 일시 오류나 서버 인증 오류로는 지우지 않는다."""
+    game_id = "la-prune"
+    answers = {
+        "la-watching": (200, ""),
+        "gone-unregistered": (410, "Unregistered"),
+        "gone-expired": (410, "ExpiredToken"),
+        "gone-bad": (400, "BadDeviceToken"),
+        "keep-busy": (429, "TooManyRequests"),
+        "keep-provider": (403, "ExpiredProviderToken"),
+        "keep-down": (503, "ServiceUnavailable"),
+    }
+    sent: list[tuple[str, str]] = []
+
+    class FakeResponse:
+        def __init__(self, status_code: int, reason: str) -> None:
+            self.status_code = status_code
+            self.text = f'{{"reason": "{reason}"}}' if reason else ""
+
+    class FakeClient:
+        async def post(self, url: str, *, content: str, headers: dict) -> FakeResponse:
+            token = url.rsplit("/", 1)[1]
+            sent.append((token, json.loads(content)["aps"]["event"]))
+            return FakeResponse(*answers[token])
+
+    async def send(inning: str) -> None:
+        await main_module._send_live_activity_update(
+            game_id, {**sample_snapshot(), "inning": inning}
+        )
+
+    with TestClient(app) as client:
+        _register_la_tokens(client, game_id, *answers)
+        client.delete(f"/live-activity-tokens?game_id={game_id}")
+        with patch.object(apns_module, "_get_http_client", lambda: FakeClient()), \
+                patch.object(apns_module, "_create_jwt_token", lambda: "jwt"), \
+                patch.object(main_module.live_activity_sender, "_relay", _FakeLARelay()), \
+                patch.object(main_module, "redis_relay", _FakeTokenCache()):
+            asyncio.run(send("1T"))
+            alive = ["keep-busy", "keep-down", "keep-provider", "la-watching"]
+            assert sorted(token for token, _ in sent) == sorted(answers)
+            assert _la_tokens(game_id) == alive
+
+            sent.clear()
+            asyncio.run(send("1B"))
+            assert sorted(token for token, _ in sent) == alive
+    # 새 카드를 띄우는 "start" 는 보내지 않으므로, 끈 카드가 다시 나타나지 않는다.
+    assert {event for _, event in sent} == {"update"}
+
+
+class _FakeTokenCache:
+    def __init__(self) -> None:
+        self.cache: dict[str, dict] = {}
+
+    async def get_cache(self, key: str):
+        return self.cache.get(key)
+
+    async def set_cache(self, key: str, value: dict, ttl_sec: int = 300) -> None:
+        self.cache[key] = value
+
+    async def delete_cache(self, key: str) -> None:
+        self.cache.pop(key, None)
+
+
+def test_live_activity_tokens_are_purged_after_seven_days() -> None:
+    game_id = "la-purge"
+    with TestClient(app) as client:
+        _register_la_tokens(client, game_id, "la-old", "la-recent")
+    now = datetime.now(timezone.utc)
+    with SessionLocal() as db:
+        for token, age in (("la-old", timedelta(days=7, hours=1)), ("la-recent", timedelta(days=6, hours=23))):
+            db.query(LiveActivityToken).filter_by(game_id=game_id, token=token).update({"updated_at": now - age})
+        db.commit()
+    main_module._purge_stale_push_rows()
+    assert _la_tokens(game_id) == ["la-recent"]
