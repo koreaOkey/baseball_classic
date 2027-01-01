@@ -23,6 +23,7 @@ if DB_FILE.exists():
 os.environ["BASEHAPTIC_DATABASE_URL"] = f"sqlite+pysqlite:///{DB_FILE.as_posix()}"
 os.environ["BASEHAPTIC_CRAWLER_API_KEY"] = "test-key"
 os.environ["BASEHAPTIC_CORS_ALLOW_ORIGINS"] = "*"
+os.environ["BASEHAPTIC_SUPABASE_URL"] = "https://test-project.invalid"
 os.environ["BASEHAPTIC_SUPABASE_JWT_SECRET"] = "test-jwt-secret-0123456789abcdef0123456789abcdef"
 
 from app.main import app  # noqa: E402
@@ -2621,6 +2622,37 @@ def test_user_checkin_aggregates_not_incremented_on_invalid():
         assert db.get(UserCheckinSeason, {"user_id": user_id, "season": "2026"}) is None
 
 
+def test_second_checkin_of_the_day_does_not_block_other_users(monkeypatch):
+    """운영 표에는 하루 한 건만 valid 인 제약이 있다. 걸린 건만 무효가 되고 나머지는 처리된다."""
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    from sqlalchemy.exc import IntegrityError
+
+    from app.db import init_db
+    from app.models import CheerEvent
+    from app.workers import cheer_validator
+
+    init_db()
+    ts = datetime(2026, 6, 4, 10, 0, 0, tzinfo=timezone.utc)
+    with SessionLocal() as db:
+        cheer_validator.validate_pending_cheer_events(db, limit=1000)
+        for user_id in ("dup-user", "other-user"):
+            _insert_cheer_event(db, user_id=user_id, client_ts=ts, status="pending")
+        real = cheer_validator._increment_aggregates
+
+        def _increment(session, event):
+            if event.user_id == "dup-user":
+                diag = SimpleNamespace(constraint_name=cheer_validator.ONE_VALID_PER_DAY_INDEX)
+                raise IntegrityError("update", {}, SimpleNamespace(diag=diag))
+            real(session, event)
+
+        monkeypatch.setattr(cheer_validator, "_increment_aggregates", _increment)
+        assert cheer_validator.validate_pending_cheer_events(db) == 2
+        rows = {e.user_id: (e.validity_status, e.invalidity_reason) for e in db.query(CheerEvent).filter(CheerEvent.user_id.in_(["dup-user", "other-user"]))}
+    assert rows == {"dup-user": ("invalid", "already_checked_in_today"), "other-user": ("valid", None)}
+
+
 def test_user_checkin_backfill_idempotent():
     from datetime import datetime, timezone
 
@@ -2675,9 +2707,13 @@ def _make_supabase_jwt(
     secret: str = "test-jwt-secret-0123456789abcdef0123456789abcdef",
     aud: str = "authenticated",
 ) -> str:
+    import time
+
     import jwt
 
-    return jwt.encode({"sub": sub, "aud": aud}, secret, algorithm="HS256")
+    now = int(time.time())
+    claims = {"sub": sub, "aud": aud, "iss": "https://test-project.invalid/auth/v1", "iat": now, "exp": now + 3600}
+    return jwt.encode(claims, secret, algorithm="HS256")
 
 
 def test_jwt_valid_signature_is_accepted():

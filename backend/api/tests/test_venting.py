@@ -22,6 +22,7 @@ if DB_FILE.exists():
 
 os.environ.setdefault("BASEHAPTIC_DATABASE_URL", f"sqlite+pysqlite:///{DB_FILE.as_posix()}")
 os.environ.setdefault("BASEHAPTIC_CRAWLER_API_KEY", "test-key")
+os.environ.setdefault("BASEHAPTIC_SUPABASE_URL", "https://test-project.invalid")
 os.environ.setdefault("BASEHAPTIC_SUPABASE_JWT_SECRET", "test-jwt-secret-0123456789abcdef0123456789abcdef")
 
 from app import venting as venting_module  # noqa: E402
@@ -42,6 +43,17 @@ from app.models import (  # noqa: E402
 Base.metadata.create_all(bind=engine)
 client = TestClient(app)
 _settings = get_settings()
+
+
+def _login_token(user_id: str) -> str:
+    import jwt
+
+    now = int(datetime.now(timezone.utc).timestamp())
+    return jwt.encode(
+        {"sub": user_id, "aud": "authenticated", "iss": "https://test-project.invalid/auth/v1", "iat": now, "exp": now + 3600},
+        "test-jwt-secret-0123456789abcdef0123456789abcdef",
+        algorithm="HS256",
+    )
 
 
 def _enable(*, llm: bool = False) -> None:
@@ -252,13 +264,7 @@ def test_venting_event_accepts_watch_enter_and_client_entry_sources():
 def test_venting_event_extracts_user_id_from_bearer_token():
     """리포터가 토큰을 첨부하면 서버가 user_id(sub)를 저장 — 순 사용자 집계 기반."""
     _enable()
-    import jwt
-
-    token = jwt.encode(
-        {"sub": "user-venting-1", "aud": "authenticated"},
-        "test-jwt-secret-0123456789abcdef0123456789abcdef",
-        algorithm="HS256",
-    )
+    token = _login_token("user-venting-1")
     resp = client.post(
         "/venting/events",
         json={"event_type": "room_enter", "team": "LG"},
@@ -349,3 +355,95 @@ def test_fielder_position_unknown_stays_anonymous():
     assert fielder is not None
     assert fielder["role_label"] == "수비수"
     assert fielder["batting_order"] is None
+
+
+def _delete_account(user_id: str, monkeypatch):
+    """Supabase 계정 삭제만 흉내 내고 나머지는 실제 탈퇴 경로를 탄다."""
+    from app import main as main_module
+
+    class _FakeSupabase:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            return False
+
+        async def delete(self, *_, **__):
+            return type("Resp", (), {"status_code": 200, "text": ""})()
+
+    monkeypatch.setattr(main_module.settings, "supabase_service_role_key", "service-key")
+    monkeypatch.setattr(main_module.httpx, "AsyncClient", _FakeSupabase)
+    token = _login_token(user_id)
+    return client.delete("/account", headers={"Authorization": f"Bearer {token}"})
+
+
+def _venting_rows(game_id: str) -> list[tuple[str | None, str]]:
+    with SessionLocal() as db:
+        rows = db.query(VentingEvent).filter(VentingEvent.game_id == game_id).order_by(VentingEvent.id).all()
+        return [(row.user_id, row.event_type) for row in rows]
+
+
+def _record(user_id: str | None, game_id: str, event_type: str = "room_enter") -> None:
+    with SessionLocal() as db:
+        venting_module.record_venting_event(
+            db, event_type=event_type, team="KT", game_id=game_id, user_id=user_id, platform="ios"
+        )
+        db.commit()
+
+
+def test_account_deletion_unlinks_venting_events_and_keeps_aggregates(monkeypatch):
+    _enable()
+    game_id = "unlink-1"
+    _record("leaver-1", game_id)
+    _record("leaver-1", game_id, "destroy_complete")
+    _record("stayer-1", game_id)
+    _record(None, game_id)
+    season = str(datetime.now(venting_module.KST).year)
+    before = client.get(f"/venting/team-ranking?season={season}").json()
+
+    assert _delete_account("leaver-1", monkeypatch).status_code == 200
+
+    # 행은 그대로, 탈퇴한 사람의 연결만 끊긴다.
+    assert _venting_rows(game_id) == [
+        (None, "room_enter"),
+        (None, "destroy_complete"),
+        ("stayer-1", "room_enter"),
+        (None, "room_enter"),
+    ]
+    assert client.get(f"/venting/team-ranking?season={season}").json() == before
+    # 다시 불러도 같은 결과
+    assert _delete_account("leaver-1", monkeypatch).status_code == 200
+    assert [u for u, _ in _venting_rows(game_id)] == [None, None, "stayer-1", None]
+
+
+def test_account_purge_failure_is_reported_and_does_not_stop_other_items(monkeypatch, caplog):
+    """한 항목이 실패해도 나머지는 지워지고, 실패는 응답과 오류 로그에 남는다. 다시 부르면 이어서 지운다."""
+    from sqlalchemy import column, table
+
+    from app import main as main_module
+    from app.models import LiveViewSession, UserCheckinSeason
+
+    _enable()
+    game_id = "unlink-2"
+    _record("leaver-2", game_id)
+    with SessionLocal() as db:
+        db.add(UserCheckinSeason(user_id="leaver-2", season="2027", count=1))
+        db.add(LiveViewSession(game_id=game_id, user_key="leaver-2", surface="ios", active=True))
+        db.commit()
+    real_delete = main_module.delete
+
+    def _broken_delete(model):
+        return real_delete(table("no_such_table", column("user_id"))) if model is main_module.CheerEvent else real_delete(model)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(main_module, "delete", _broken_delete)
+        response = _delete_account("leaver-2", patched)
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok", "purgeFailed": ["cheer_events"]}
+    assert _venting_rows(game_id) == [(None, "room_enter")]
+    with SessionLocal() as db:
+        assert db.get(UserCheckinSeason, {"user_id": "leaver-2", "season": "2027"}) is None
+        assert db.query(LiveViewSession).filter(LiveViewSession.user_key == "leaver-2").count() == 0
+    assert any(r.levelname == "ERROR" and "purge incomplete" in r.getMessage() and "cheer_events" in r.getMessage() for r in caplog.records)
+
+    assert _delete_account("leaver-2", monkeypatch).json() == {"status": "ok"}

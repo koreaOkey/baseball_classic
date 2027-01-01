@@ -5,6 +5,7 @@ from math import atan2, cos, radians, sin, sqrt
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..cheer_signals import stadium_by_code
@@ -19,6 +20,7 @@ from ..models import (
 
 
 KST = timezone(timedelta(hours=9))
+ONE_VALID_PER_DAY_INDEX = "uniq_cheer_events_user_kstdate_valid"
 
 
 def validate_pending_cheer_events(db: Session, *, limit: int = 100) -> int:
@@ -36,10 +38,20 @@ def validate_pending_cheer_events(db: Session, *, limit: int = 100) -> int:
     updated = 0
     for event in rows:
         status, reason = _validate_event(event)
-        event.validity_status = status
-        event.invalidity_reason = reason
-        if status == "valid":
-            _increment_aggregates(db, event)
+        try:
+            with db.begin_nested():
+                event.validity_status = status
+                event.invalidity_reason = reason
+                db.flush()
+                if status == "valid":
+                    _increment_aggregates(db, event)
+        except IntegrityError as exc:
+            # 같은 날 두 번째 체크인. 이 건만 무효로 하고 나머지는 계속 처리한다.
+            # 여기서 멈추면 이 건이 계속 맨 앞에 남아 모두의 검증이 막힌다.
+            if getattr(getattr(exc.orig, "diag", None), "constraint_name", None) != ONE_VALID_PER_DAY_INDEX:
+                raise
+            event.validity_status = "invalid"
+            event.invalidity_reason = "already_checked_in_today"
         updated += 1
     db.commit()
     return updated
